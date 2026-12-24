@@ -1,4 +1,4 @@
-#define AppVersion "0.3.15"
+#define AppVersion "0.3.16"
 [Setup]
 AppId=ai.obscura.firefox
 AppName=Obscura Firefox

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       source_run:
-        description: Successful Firefox native source build run ID
+        description: Native build run ID or firefox-v0.3.15 for a workspace-only update
         required: true
       platform:
         description: Platform to package
@@ -34,13 +34,38 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Stage verified release runtime for workspace-only updates
+        if: inputs.source_run == 'firefox-v0.3.15'
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p desktop/dist
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            curl -fL --retry 4 -o base.deb https://github.com/bennix/ObscuraFirefox/releases/download/firefox-v0.3.15/ObscuraFirefox-0.3.15-linux-amd64.deb
+            echo '3799872dbab02fe1c6258082ba30046ae05cc3ee67e18ee24ef7b6ea08cb821f  base.deb' | sha256sum -c -
+            dpkg-deb -x base.deb base
+            mv base/opt/obscura-firefox desktop/dist/portable
+          else
+            curl -fL --retry 4 -o base.exe https://github.com/bennix/ObscuraFirefox/releases/download/firefox-v0.3.15/ObscuraFirefox-0.3.15-windows-x64-setup.exe
+            echo '5b8cf41a0b4cb0e4089cb930114b17633225aa33f0c0d284db695b984fbdb9bf  base.exe' | sha256sum -c -
+            MSYS2_ARG_CONV_EXCL='*' ./base.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$PWD/desktop/dist/portable")"
+            rm -f desktop/dist/portable/unins000.{exe,dat,msg}
+          fi
+          npm ci --prefix desktop
+          node desktop/prepare-assets.cjs
+          cp desktop/extension/youtube-ads.js desktop/dist/portable/browser/obscura-workspace/
+          cp desktop/extension/youtube-ads.js desktop/dist/portable/obscura-desktop/extension/
+          cp desktop/firefox/updates.cjs desktop/dist/portable/obscura-desktop/firefox/
+          node --test desktop/test/oauth-media.test.cjs
       - uses: actions/download-artifact@v4
+        if: inputs.source_run != 'firefox-v0.3.15'
         with:
           name: firefox-engine-${{ runner.os }}-x64
           path: engine
           run-id: ${{ inputs.source_run || github.event.workflow_run.id }}
           github-token: ${{ github.token }}
       - name: Stage native runtime
+        if: inputs.source_run != 'firefox-v0.3.15'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -121,14 +146,14 @@ jobs:
           Categories=Network;WebBrowser;
           Terminal=false
           DESKTOP
-          fpm --after-install desktop/firefox/linux-postinstall.sh -s dir -t deb -n obscura-firefox -v 0.3.15 --architecture amd64 --license MPL-2.0 --description 'Firefox browser with local AI and media workspace' --url https://github.com/bennix/ObscuraFirefox --maintainer 'Obscura Firefox contributors' -d 'libgtk-3-0 | libgtk-3-0t64' -d libdbus-glib-1-2 -d libsecret-tools -d gnome-keyring -C packaging-root -p desktop/release/ObscuraFirefox-0.3.15-linux-amd64.deb .
-          fpm --after-install desktop/firefox/linux-postinstall.sh -s dir -t rpm -n obscura-firefox -v 0.3.15 --architecture x86_64 --license MPL-2.0 --description 'Firefox browser with local AI and media workspace' --url https://github.com/bennix/ObscuraFirefox --maintainer 'Obscura Firefox contributors' -d gtk3 -d dbus-glib -d libsecret -d gnome-keyring -C packaging-root -p desktop/release/ObscuraFirefox-0.3.15-linux-x86_64.rpm .
+          fpm --after-install desktop/firefox/linux-postinstall.sh -s dir -t deb -n obscura-firefox -v 0.3.16 --architecture amd64 --license MPL-2.0 --description 'Firefox browser with local AI and media workspace' --url https://github.com/bennix/ObscuraFirefox --maintainer 'Obscura Firefox contributors' -d 'libgtk-3-0 | libgtk-3-0t64' -d libdbus-glib-1-2 -d libsecret-tools -d gnome-keyring -C packaging-root -p desktop/release/ObscuraFirefox-0.3.16-linux-amd64.deb .
+          fpm --after-install desktop/firefox/linux-postinstall.sh -s dir -t rpm -n obscura-firefox -v 0.3.16 --architecture x86_64 --license MPL-2.0 --description 'Firefox browser with local AI and media workspace' --url https://github.com/bennix/ObscuraFirefox --maintainer 'Obscura Firefox contributors' -d gtk3 -d dbus-glib -d libsecret -d gnome-keyring -C packaging-root -p desktop/release/ObscuraFirefox-0.3.16-linux-x86_64.rpm .
           dpkg-deb --info desktop/release/*.deb
           rpm -qip desktop/release/*.rpm
       - name: Install and verify Linux package
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y ./desktop/release/ObscuraFirefox-0.3.15-linux-amd64.deb
+          sudo apt-get install -y ./desktop/release/ObscuraFirefox-0.3.16-linux-amd64.deb
           export OBSCURA_FIREFOX_BIN=/opt/obscura-firefox/firefox
           export OBSCURA_TEST_BACKEND=/opt/obscura-firefox/obscura-desktop
           dbus-run-session -- xvfb-run -a node --test desktop/test/firefox-runtime.test.cjs
@@ -136,7 +161,7 @@ jobs:
           dbus-run-session -- xvfb-run -a node --test desktop/test/firefox-image-paste-native.test.cjs
           dbus-run-session -- xvfb-run -a node --test desktop/test/firefox-media-viewport-native.test.cjs
           mkdir -p /tmp/obscura-rpm-check
-          rpm2cpio desktop/release/ObscuraFirefox-0.3.15-linux-x86_64.rpm | (cd /tmp/obscura-rpm-check && cpio --quiet -id)
+          rpm2cpio desktop/release/ObscuraFirefox-0.3.16-linux-x86_64.rpm | (cd /tmp/obscura-rpm-check && cpio --quiet -id)
           cmp /opt/obscura-firefox/firefox /tmp/obscura-rpm-check/opt/obscura-firefox/firefox
           cmp /opt/obscura-firefox/obscura-desktop/runtime/media/ffmpeg /tmp/obscura-rpm-check/opt/obscura-firefox/obscura-desktop/runtime/media/ffmpeg
       - name: Build Windows installer
